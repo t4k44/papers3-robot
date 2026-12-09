@@ -81,9 +81,34 @@ void draw_face(const String& face, const String& text) {
   }
 
   if (!text.isEmpty()) {
-    d.setFont(&fonts::lgfxJapanGothicP_32);
+    d.setFont(&fonts::lgfxJapanGothicP_40);
     d.setTextDatum(textdatum_t::top_center);
-    d.drawString(text, cx, cy + 180);
+    // Wrap by display width, splitting on UTF-8 codepoint boundaries.
+    const int max_w = d.width() - 40;
+    const int line_h = 48;
+    int y = cy + 180;
+    String line;
+    for (size_t i = 0; i < text.length();) {
+      size_t len = 1;
+      const uint8_t c = static_cast<uint8_t>(text[i]);
+      if ((c & 0xE0) == 0xC0) len = 2;
+      else if ((c & 0xF0) == 0xE0) len = 3;
+      else if ((c & 0xF8) == 0xF0) len = 4;
+      const String ch = text.substring(i, i + len);
+      if (!line.isEmpty() && d.textWidth(line + ch) > max_w) {
+        d.drawString(line, cx, y);
+        y += line_h;
+        line = "";
+      }
+      if (ch != "\n") line += ch;
+      if (ch == "\n") {
+        d.drawString(line, cx, y);
+        y += line_h;
+        line = "";
+      }
+      i += len;
+    }
+    if (!line.isEmpty()) d.drawString(line, cx, y);
   }
   d.display();
 }
