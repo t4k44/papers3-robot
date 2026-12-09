@@ -55,29 +55,124 @@ WiFiClientSecure tls_client;
 PubSubClient mqtt(tls_client);
 uint32_t last_reconnect_ms = 0;
 
-void draw_face(const String& face, const String& text) {
+void draw_battery() {
+  auto& d = M5.Display;
+  int32_t level = M5.Power.getBatteryLevel();
+  if (level < 0) level = 0;
+  if (level > 100) level = 100;
+  const bool charging = M5.Power.isCharging();
+
+  constexpr int icon_w = 52;
+  constexpr int icon_h = 24;
+  const int x = d.width() - icon_w - 18;
+  constexpr int y = 16;
+
+  // Percentage, right-aligned just left of the icon.
+  d.setFont(&fonts::efontJA_24);
+  d.setTextDatum(textdatum_t::top_right);
+  d.drawString(String(level) + "%", x - 8, y);
+
+  // Battery outline and terminal nub.
+  d.drawRect(x, y, icon_w, icon_h, TFT_BLACK);
+  d.fillRect(x + icon_w, y + 7, 4, 10, TFT_BLACK);
+
+  // Remaining charge.
+  const int fill_w = (icon_w - 4) * level / 100;
+  if (fill_w > 0) {
+    d.fillRect(x + 2, y + 2, fill_w, icon_h - 4, TFT_BLACK);
+  }
+
+  if (charging) {
+    // Small lightning bolt; white over the filled part, black otherwise.
+    const int cx = x + icon_w / 2;
+    const uint16_t color = level > 45 ? TFT_WHITE : TFT_BLACK;
+    d.fillTriangle(cx + 3, y + 3, cx - 5, y + 13, cx + 1, y + 13, color);
+    d.fillTriangle(cx - 1, y + 11, cx + 5, y + 11, cx - 3, y + 21, color);
+  }
+}
+
+void draw_formal_face(const String& face, int cx, int cy) {
+  auto& d = M5.Display;
+  // Neat side-parted hairline.
+  for (int i = 0; i < 3; ++i) {
+    d.drawLine(cx - 165, cy - 98 + i, cx + 165, cy - 98 + i, TFT_BLACK);
+  }
+  d.drawLine(cx - 70, cy - 98, cx - 35, cy - 72, TFT_BLACK);
+  d.drawLine(cx - 68, cy - 98, cx - 33, cy - 72, TFT_BLACK);
+
+  // Square glasses.
+  d.drawRect(cx - 155, cy - 48, 105, 72, TFT_BLACK);
+  d.drawRect(cx + 50, cy - 48, 105, 72, TFT_BLACK);
+  d.drawLine(cx - 50, cy - 25, cx + 50, cy - 25, TFT_BLACK);
+  d.drawLine(cx - 155, cy - 30, cx - 190, cy - 42, TFT_BLACK);
+  d.drawLine(cx + 155, cy - 30, cx + 190, cy - 42, TFT_BLACK);
+
+  // Straight brows; angled inward when sad.
+  if (face == "sad") {
+    for (int i = 0; i < 4; ++i) {
+      d.drawLine(cx - 138, cy - 62 + i, cx - 72, cy - 48 + i, TFT_BLACK);
+      d.drawLine(cx + 72, cy - 48 + i, cx + 138, cy - 62 + i, TFT_BLACK);
+    }
+  } else {
+    d.fillRect(cx - 138, cy - 62, 70, 7, TFT_BLACK);
+    d.fillRect(cx + 68, cy - 62, 70, 7, TFT_BLACK);
+  }
+
+  // Small, upright eyes (closed lines when sleeping).
+  if (face == "sleep") {
+    d.fillRect(cx - 128, cy - 4, 52, 5, TFT_BLACK);
+    d.fillRect(cx + 76, cy - 4, 52, 5, TFT_BLACK);
+  } else {
+    d.fillRect(cx - 110, cy - 16, 15, 30, TFT_BLACK);
+    d.fillRect(cx + 95, cy - 16, 15, 30, TFT_BLACK);
+  }
+
+  // Nose and restrained mouth.
+  d.drawLine(cx, cy + 22, cx - 6, cy + 52, TFT_BLACK);
+  d.drawLine(cx - 6, cy + 52, cx + 8, cy + 52, TFT_BLACK);
+  if (face == "smile") {
+    d.drawArc(cx, cy + 58, 46, 41, 25, 155, TFT_BLACK);
+  } else if (face == "sad") {
+    d.drawArc(cx, cy + 112, 46, 41, 205, 335, TFT_BLACK);
+  } else {
+    d.fillRect(cx - 38, cy + 84, 76, 5, TFT_BLACK);
+  }
+
+  // Necktie.
+  d.fillRect(cx - 13, cy + 122, 26, 18, TFT_BLACK);
+  d.fillTriangle(cx - 20, cy + 140, cx + 20, cy + 140, cx, cy + 172,
+                 TFT_BLACK);
+}
+
+void draw_face(const String& face, const String& text,
+               const String& style = "neko") {
   auto& d = M5.Display;
   d.setEpdMode(epd_mode_t::epd_text);
   d.fillScreen(TFT_WHITE);
   d.setTextColor(TFT_BLACK, TFT_WHITE);
+  draw_battery();
 
   const int cx = d.width() / 2;
   const int cy = d.height() / 2 - 60;
-  // Eyes
-  if (face == "sleep") {
-    d.drawLine(cx - 140, cy, cx - 60, cy, TFT_BLACK);
-    d.drawLine(cx + 60, cy, cx + 140, cy, TFT_BLACK);
+  if (style == "claude" || style == "formal") {
+    draw_formal_face(face, cx, cy);
   } else {
-    d.fillCircle(cx - 100, cy, 18, TFT_BLACK);
-    d.fillCircle(cx + 100, cy, 18, TFT_BLACK);
-  }
-  // Mouth
-  if (face == "smile") {
-    d.drawArc(cx, cy + 40, 70, 64, 20, 160, TFT_BLACK);
-  } else if (face == "sad") {
-    d.drawArc(cx, cy + 130, 70, 64, 200, 340, TFT_BLACK);
-  } else {
-    d.drawLine(cx - 40, cy + 90, cx + 40, cy + 90, TFT_BLACK);
+    // Eyes
+    if (face == "sleep") {
+      d.drawLine(cx - 140, cy, cx - 60, cy, TFT_BLACK);
+      d.drawLine(cx + 60, cy, cx + 140, cy, TFT_BLACK);
+    } else {
+      d.fillCircle(cx - 100, cy, 18, TFT_BLACK);
+      d.fillCircle(cx + 100, cy, 18, TFT_BLACK);
+    }
+    // Mouth
+    if (face == "smile") {
+      d.drawArc(cx, cy + 40, 70, 64, 20, 160, TFT_BLACK);
+    } else if (face == "sad") {
+      d.drawArc(cx, cy + 130, 70, 64, 200, 340, TFT_BLACK);
+    } else {
+      d.drawLine(cx - 40, cy + 90, cx + 40, cy + 90, TFT_BLACK);
+    }
   }
 
   if (!text.isEmpty()) {
@@ -132,9 +227,11 @@ void on_message(char* topic, byte* payload, unsigned int length) {
     return;
   }
   const String face = doc["face"] | "normal";
+  const String style = doc["style"] | "neko";
   const String text = doc["text"] | "";
-  Serial.printf("cmd face=%s text=%s\n", face.c_str(), text.c_str());
-  draw_face(face, text);
+  Serial.printf("cmd style=%s face=%s text=%s\n", style.c_str(), face.c_str(),
+                text.c_str());
+  draw_face(face, text, style);
   M5.Speaker.tone(880, 120);
   publish_status("ack");
 }
@@ -152,6 +249,8 @@ bool connect_wifi() {
   struct tm tm {};
   for (int i = 0; i < 20 && !getLocalTime(&tm, 500); ++i) {
   }
+  // Modem sleep between beacons; the MQTT connection stays up.
+  WiFi.setSleep(true);
   return true;
 }
 
@@ -176,6 +275,7 @@ bool connect_mqtt() {
 void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
+  setCpuFrequencyMhz(80);
   Serial.begin(115200);
   M5.Display.setRotation(1);  // landscape 960x540
   draw_face("normal", "papers3-robot");
@@ -184,6 +284,7 @@ void setup() {
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(on_message);
   mqtt.setBufferSize(1024);
+  mqtt.setKeepAlive(60);
 }
 
 void loop() {
@@ -199,5 +300,5 @@ void loop() {
     publish_status("touch");
     M5.Speaker.tone(660, 80);
   }
-  delay(10);
+  delay(50);
 }
