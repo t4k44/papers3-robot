@@ -30,6 +30,28 @@ pio device monitor
   - `text`: 顔の下に表示する短い文字列（日本語可）
 - 発行 `papers3/status`: `online`（retained）/ `offline`（LWT, retained）/ `ack`（受信時）/ `touch`（画面タッチ時）
 
+## Matcha Readerとのデュアルブート
+
+`partitions.csv` はMatcha Readerと同じ配置（OTAスロット app0/app1 各6.4MB）にしてある。
+一度セットアップすれば、ビルドもケーブルもなしで切り替えられる。
+
+セットアップ（初回のみ）:
+
+1. Matcha Readerの `firmware.factory.bin` を書き込んでおく（Matchaが片方のスロットに入る）。
+2. このプロジェクトをビルドし、`.pio/build/PaperS3/firmware.bin` をSDカードにコピー
+   （例: `papers3-robot.bin`）。
+3. Matcha側で 設定→System→SD Card Firmware Update からそのbinを選ぶ。
+   もう片方のスロットに書かれて、再起動後はpapers3-robotが起動する。
+
+切り替え:
+
+- robot→Matcha: 画面を3秒長押し、または `papers3/cmd` に `{"event":"boot_other"}`。
+- Matcha→robot: SD Card Firmware Update で `papers3-robot.bin` を選ぶ
+  （毎回書き直す形だが、Matcha側のスロットは無傷）。
+
+注意: robotを `pio run -t upload` で書くと、起動中スロット側に書かれて
+Matchaを上書きすることがある。デュアルブート運用ではSD経由で入れること。
+
 ## メモ
 
 - TLSはISRG Root X1を埋め込み、NTPで時刻合わせしてから接続する。

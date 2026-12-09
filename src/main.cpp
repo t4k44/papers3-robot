@@ -1,12 +1,16 @@
 // papers3-robot: receive messages from ねこ via MQTT and show them on M5Paper S3.
 //
 // Subscribe: papers3/cmd    {"event":"test","face":"smile","text":"..."}
-// Publish:   papers3/status {"event":"online"|"offline"|"ack"|"touch", ...}
+//            {"event":"boot_other"} boots the other OTA slot (Matcha Reader);
+//            a 3-second touch long-press does the same.
+// Publish:   papers3/status {"event":"online"|"offline"|"ack"|"touch"|"boot_other", ...}
 #include <ArduinoJson.h>
 #include <M5Unified.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include <time.h>
 
 #include "config.h"
@@ -218,12 +222,41 @@ void publish_status(const char* event, bool retained = false) {
                 ok ? "sent" : "failed");
 }
 
+// Dual boot: Matcha Reader lives in the other OTA slot (same partitions.csv).
+// Point the bootloader at it and restart; switching back is Matcha's SD-card
+// firmware update picking this firmware's bin again.
+void boot_other_partition() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+  if (!next || next == running) {
+    Serial.println("boot_other: no other OTA partition");
+    publish_status("boot_other_failed");
+    return;
+  }
+  Serial.printf("boot_other: %s -> %s\n", running ? running->label : "?",
+                next->label);
+  if (esp_ota_set_boot_partition(next) != ESP_OK) {
+    Serial.println("boot_other: set_boot_partition failed");
+    publish_status("boot_other_failed");
+    return;
+  }
+  publish_status("boot_other");
+  draw_face("sleep", "Matcha Readerへ切り替え中…");
+  delay(500);
+  ESP.restart();
+}
+
 void on_message(char* topic, byte* payload, unsigned int length) {
   Serial.printf("mqtt: rx topic=%s len=%u\n", topic, length);
   if (String(topic) != kTopicCmd) return;
   JsonDocument doc;
   if (deserializeJson(doc, payload, length)) {
     Serial.println("bad json");
+    return;
+  }
+  const String event = doc["event"] | "";
+  if (event == "boot_other" || event == "boot_matcha") {
+    boot_other_partition();
     return;
   }
   const String face = doc["face"] | "normal";
@@ -233,6 +266,8 @@ void on_message(char* topic, byte* payload, unsigned int length) {
                 text.c_str());
   draw_face(face, text, style);
   M5.Speaker.tone(880, 120);
+  delay(150);
+  M5.Speaker.tone(1320, 180);
   publish_status("ack");
 }
 
@@ -276,8 +311,9 @@ void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
   setCpuFrequencyMhz(80);
+  M5.Speaker.setVolume(220);
   Serial.begin(115200);
-  M5.Display.setRotation(1);  // landscape 960x540
+  M5.Display.setRotation(3);  // landscape 960x540, flipped 180 degrees
   draw_face("normal", "papers3-robot");
 
   tls_client.setCACert(kRootCa);
@@ -296,9 +332,20 @@ void loop() {
   }
   mqtt.loop();
 
-  if (M5.Touch.getCount() > 0 && M5.Touch.getDetail().wasPressed()) {
-    publish_status("touch");
-    M5.Speaker.tone(660, 80);
+  // Short tap: touch event. Long press (3s): boot the other OTA slot
+  // (Matcha Reader), so switching needs neither MQTT nor a cable.
+  static uint32_t touch_since_ms = 0;
+  if (M5.Touch.getCount() > 0 && M5.Touch.getDetail().isPressed()) {
+    if (touch_since_ms == 0) {
+      touch_since_ms = millis();
+      publish_status("touch");
+      M5.Speaker.tone(660, 80);
+    } else if (millis() - touch_since_ms > 3000) {
+      touch_since_ms = 0;
+      boot_other_partition();
+    }
+  } else {
+    touch_since_ms = 0;
   }
   delay(50);
 }
