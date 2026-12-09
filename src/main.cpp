@@ -1,0 +1,178 @@
+// papers3-robot: receive messages from ねこ via MQTT and show them on M5Paper S3.
+//
+// Subscribe: papers3/cmd    {"event":"test","face":"smile","text":"..."}
+// Publish:   papers3/status {"event":"online"|"offline"|"ack"|"touch", ...}
+#include <ArduinoJson.h>
+#include <M5Unified.h>
+#include <PubSubClient.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <time.h>
+
+#include "config.h"
+
+namespace {
+
+constexpr const char* kTopicCmd = "papers3/cmd";
+constexpr const char* kTopicStatus = "papers3/status";
+
+// ISRG Root X1 (Let's Encrypt root; broker chain cross-signs to this).
+constexpr const char* kRootCa = R"EOF(
+-----BEGIN CERTIFICATE-----
+MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
+TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
+cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4
+WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu
+ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY
+MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc
+h77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+
+0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6U
+A5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sW
+T8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyH
+B5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UC
+B5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUv
+KBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWn
+OlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTn
+jh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbw
+qHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CI
+rU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNV
+HRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkq
+hkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZL
+ubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ
+3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KK
+NFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5
+ORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7Ur
+TkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdC
+jNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVc
+oyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq
+4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPA
+mRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57d
+emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
+-----END CERTIFICATE-----
+)EOF";
+
+WiFiClientSecure tls_client;
+PubSubClient mqtt(tls_client);
+uint32_t last_reconnect_ms = 0;
+
+void draw_face(const String& face, const String& text) {
+  auto& d = M5.Display;
+  d.setEpdMode(epd_mode_t::epd_text);
+  d.fillScreen(TFT_WHITE);
+  d.setTextColor(TFT_BLACK, TFT_WHITE);
+
+  const int cx = d.width() / 2;
+  const int cy = d.height() / 2 - 60;
+  // Eyes
+  if (face == "sleep") {
+    d.drawLine(cx - 140, cy, cx - 60, cy, TFT_BLACK);
+    d.drawLine(cx + 60, cy, cx + 140, cy, TFT_BLACK);
+  } else {
+    d.fillCircle(cx - 100, cy, 18, TFT_BLACK);
+    d.fillCircle(cx + 100, cy, 18, TFT_BLACK);
+  }
+  // Mouth
+  if (face == "smile") {
+    d.drawArc(cx, cy + 40, 70, 64, 20, 160, TFT_BLACK);
+  } else if (face == "sad") {
+    d.drawArc(cx, cy + 130, 70, 64, 200, 340, TFT_BLACK);
+  } else {
+    d.drawLine(cx - 40, cy + 90, cx + 40, cy + 90, TFT_BLACK);
+  }
+
+  if (!text.isEmpty()) {
+    d.setFont(&fonts::lgfxJapanGothicP_32);
+    d.setTextDatum(textdatum_t::top_center);
+    d.drawString(text, cx, cy + 180);
+  }
+  d.display();
+}
+
+void publish_status(const char* event, bool retained = false) {
+  JsonDocument doc;
+  doc["event"] = event;
+  String out;
+  serializeJson(doc, out);
+  const bool ok = mqtt.publish(kTopicStatus, out.c_str(), retained);
+  Serial.printf("mqtt: publish %s %s -> %s\n", kTopicStatus, out.c_str(),
+                ok ? "sent" : "failed");
+}
+
+void on_message(char* topic, byte* payload, unsigned int length) {
+  Serial.printf("mqtt: rx topic=%s len=%u\n", topic, length);
+  if (String(topic) != kTopicCmd) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, payload, length)) {
+    Serial.println("bad json");
+    return;
+  }
+  const String face = doc["face"] | "normal";
+  const String text = doc["text"] | "";
+  Serial.printf("cmd face=%s text=%s\n", face.c_str(), text.c_str());
+  draw_face(face, text);
+  M5.Speaker.tone(880, 120);
+  publish_status("ack");
+}
+
+bool connect_wifi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  Serial.printf("wifi: connecting to %s\n", WIFI_SSID);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; ++i) delay(500);
+  if (WiFi.status() != WL_CONNECTED) return false;
+  Serial.printf("wifi: %s\n", WiFi.localIP().toString().c_str());
+  // TLS certificate verification needs a sane clock.
+  configTime(9 * 3600, 0, "pool.ntp.org", "time.google.com");
+  struct tm tm {};
+  for (int i = 0; i < 20 && !getLocalTime(&tm, 500); ++i) {
+  }
+  return true;
+}
+
+bool connect_mqtt() {
+  if (mqtt.connected()) return true;
+  Serial.println("mqtt: connecting");
+  // Last will: retained offline notice.
+  if (!mqtt.connect("papers3-robot", MQTT_USER, MQTT_PASSWORD,
+                    kTopicStatus, 1, true, "{\"event\":\"offline\"}")) {
+    Serial.printf("mqtt: failed rc=%d\n", mqtt.state());
+    return false;
+  }
+  const bool sub_ok = mqtt.subscribe(kTopicCmd, 1);
+  Serial.printf("mqtt: subscribe %s -> %s\n", kTopicCmd, sub_ok ? "sent" : "failed");
+  publish_status("online", true);
+  Serial.println("mqtt: connected");
+  return true;
+}
+
+}  // namespace
+
+void setup() {
+  auto cfg = M5.config();
+  M5.begin(cfg);
+  Serial.begin(115200);
+  M5.Display.setRotation(1);  // landscape 960x540
+  draw_face("normal", "papers3-robot");
+
+  tls_client.setCACert(kRootCa);
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setCallback(on_message);
+  mqtt.setBufferSize(1024);
+}
+
+void loop() {
+  M5.update();
+  if (connect_wifi() && !mqtt.connected() &&
+      millis() - last_reconnect_ms > 5000) {
+    last_reconnect_ms = millis();
+    connect_mqtt();
+  }
+  mqtt.loop();
+
+  if (M5.Touch.getCount() > 0 && M5.Touch.getDetail().wasPressed()) {
+    publish_status("touch");
+    M5.Speaker.tone(660, 80);
+  }
+  delay(10);
+}
