@@ -112,7 +112,7 @@ void draw_formal_face(const String& face, int cx, int cy) {
   d.drawLine(cx + 155, cy - 30, cx + 190, cy - 42, TFT_BLACK);
 
   // Straight brows; angled inward when sad.
-  if (face == "sad") {
+  if (face == "sad" || face == "angry") {
     for (int i = 0; i < 4; ++i) {
       d.drawLine(cx - 138, cy - 62 + i, cx - 72, cy - 48 + i, TFT_BLACK);
       d.drawLine(cx + 72, cy - 48 + i, cx + 138, cy - 62 + i, TFT_BLACK);
@@ -126,6 +126,14 @@ void draw_formal_face(const String& face, int cx, int cy) {
   if (face == "sleep") {
     d.fillRect(cx - 128, cy - 4, 52, 5, TFT_BLACK);
     d.fillRect(cx + 76, cy - 4, 52, 5, TFT_BLACK);
+  } else if (face == "wink") {
+    d.fillRect(cx - 128, cy - 4, 52, 5, TFT_BLACK);
+    d.fillRect(cx + 95, cy - 16, 15, 30, TFT_BLACK);
+  } else if (face == "smug" || face == "nihil") {
+    d.fillRect(cx - 110, cy - 2, 15, 16, TFT_BLACK);
+    d.fillRect(cx + 95, cy - 2, 15, 16, TFT_BLACK);
+    d.fillRect(cx - 132, cy - 10, 58, 5, TFT_BLACK);
+    d.fillRect(cx + 74, cy - 10, 58, 5, TFT_BLACK);
   } else {
     d.fillRect(cx - 110, cy - 16, 15, 30, TFT_BLACK);
     d.fillRect(cx + 95, cy - 16, 15, 30, TFT_BLACK);
@@ -134,10 +142,15 @@ void draw_formal_face(const String& face, int cx, int cy) {
   // Nose and restrained mouth.
   d.drawLine(cx, cy + 22, cx - 6, cy + 52, TFT_BLACK);
   d.drawLine(cx - 6, cy + 52, cx + 8, cy + 52, TFT_BLACK);
-  if (face == "smile") {
+  if (face == "smile" || face == "wink" || face == "love") {
     d.drawArc(cx, cy + 58, 46, 41, 25, 155, TFT_BLACK);
-  } else if (face == "sad") {
+  } else if (face == "sad" || face == "angry") {
     d.drawArc(cx, cy + 112, 46, 41, 205, 335, TFT_BLACK);
+  } else if (face == "smug" || face == "nihil") {
+    d.drawArc(cx + 14, cy + 62, 42, 37, 20, 120, TFT_BLACK);
+  } else if (face == "surprised") {
+    d.drawCircle(cx, cy + 88, 18, TFT_BLACK);
+    d.drawCircle(cx, cy + 88, 14, TFT_BLACK);
   } else {
     d.fillRect(cx - 38, cy + 84, 76, 5, TFT_BLACK);
   }
@@ -165,15 +178,65 @@ void draw_face(const String& face, const String& text,
     if (face == "sleep") {
       d.drawLine(cx - 140, cy, cx - 60, cy, TFT_BLACK);
       d.drawLine(cx + 60, cy, cx + 140, cy, TFT_BLACK);
+    } else if (face == "wink") {
+      d.drawArc(cx - 100, cy + 12, 38, 32, 200, 340, TFT_BLACK);
+      d.fillCircle(cx + 100, cy, 18, TFT_BLACK);
+    } else if (face == "smug" || face == "nihil") {
+      // Half-lidded eyes and raised brows: the nihilist look.
+      d.fillCircle(cx - 100, cy + 8, 18, TFT_BLACK);
+      d.fillCircle(cx + 100, cy + 8, 18, TFT_BLACK);
+      d.fillRect(cx - 142, cy - 42, 84, 42, TFT_WHITE);
+      d.fillRect(cx + 58, cy - 42, 84, 42, TFT_WHITE);
+      for (int i = 0; i < 5; ++i) {
+        d.drawLine(cx - 140, cy - 2 + i, cx - 60, cy - 12 + i, TFT_BLACK);
+        d.drawLine(cx + 60, cy - 12 + i, cx + 140, cy - 2 + i, TFT_BLACK);
+        d.drawLine(cx - 138, cy - 58 + i, cx - 66, cy - 70 + i, TFT_BLACK);
+        d.drawLine(cx + 66, cy - 52 + i, cx + 138, cy - 58 + i, TFT_BLACK);
+      }
+    } else if (face == "surprised") {
+      d.fillCircle(cx - 100, cy, 27, TFT_BLACK);
+      d.fillCircle(cx + 100, cy, 27, TFT_BLACK);
+      d.fillCircle(cx - 91, cy - 9, 8, TFT_WHITE);
+      d.fillCircle(cx + 109, cy - 9, 8, TFT_WHITE);
+    } else if (face == "thinking") {
+      d.fillCircle(cx - 72, cy - 8, 16, TFT_BLACK);
+      d.fillCircle(cx + 128, cy - 8, 16, TFT_BLACK);
+      for (int i = 0; i < 5; ++i) {
+        d.drawLine(cx - 140, cy - 52 + i, cx - 66, cy - 62 + i, TFT_BLACK);
+        d.drawLine(cx + 66, cy - 66 + i, cx + 140, cy - 48 + i, TFT_BLACK);
+      }
+    } else if (face == "angry") {
+      d.fillCircle(cx - 100, cy + 10, 16, TFT_BLACK);
+      d.fillCircle(cx + 100, cy + 10, 16, TFT_BLACK);
+      for (int i = 0; i < 6; ++i) {
+        d.drawLine(cx - 142, cy - 62 + i, cx - 62, cy - 24 + i, TFT_BLACK);
+        d.drawLine(cx + 62, cy - 24 + i, cx + 142, cy - 62 + i, TFT_BLACK);
+      }
+    } else if (face == "love") {
+      for (const int ex : {cx - 100, cx + 100}) {
+        d.fillCircle(ex - 17, cy - 10, 19, TFT_BLACK);
+        d.fillCircle(ex + 17, cy - 10, 19, TFT_BLACK);
+        d.fillTriangle(ex - 34, cy, ex + 34, cy, ex, cy + 42, TFT_BLACK);
+      }
     } else {
       d.fillCircle(cx - 100, cy, 18, TFT_BLACK);
       d.fillCircle(cx + 100, cy, 18, TFT_BLACK);
     }
     // Mouth
-    if (face == "smile") {
+    if (face == "smile" || face == "wink" || face == "love") {
       d.drawArc(cx, cy + 40, 70, 64, 20, 160, TFT_BLACK);
-    } else if (face == "sad") {
+    } else if (face == "sad" || face == "angry") {
       d.drawArc(cx, cy + 130, 70, 64, 200, 340, TFT_BLACK);
+    } else if (face == "smug" || face == "nihil") {
+      // Asymmetric smirk.
+      d.drawArc(cx + 22, cy + 52, 58, 52, 15, 125, TFT_BLACK);
+      // d.drawLine(cx - 42, cy + 82, cx - 12, cy + 88, TFT_BLACK);
+    } else if (face == "surprised") {
+      d.drawCircle(cx, cy + 88, 27, TFT_BLACK);
+      d.drawCircle(cx, cy + 88, 22, TFT_BLACK);
+    } else if (face == "thinking") {
+      d.drawLine(cx - 42, cy + 94, cx + 38, cy + 78, TFT_BLACK);
+      d.drawLine(cx - 42, cy + 99, cx + 38, cy + 83, TFT_BLACK);
     } else {
       d.drawLine(cx - 40, cy + 90, cx + 40, cy + 90, TFT_BLACK);
     }
