@@ -230,7 +230,6 @@ void draw_face(const String& face, const String& text,
     } else if (face == "smug" || face == "nihil") {
       // Asymmetric smirk.
       d.drawArc(cx + 22, cy + 52, 58, 52, 15, 125, TFT_BLACK);
-      // d.drawLine(cx - 42, cy + 82, cx - 12, cy + 88, TFT_BLACK);
     } else if (face == "surprised") {
       d.drawCircle(cx, cy + 88, 27, TFT_BLACK);
       d.drawCircle(cx, cy + 88, 22, TFT_BLACK);
