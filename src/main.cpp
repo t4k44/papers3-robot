@@ -15,6 +15,10 @@
 
 #include "config.h"
 
+#ifndef FIRMWARE_VERSION
+#define FIRMWARE_VERSION "dev"
+#endif
+
 namespace {
 
 constexpr const char* kTopicCmd = "papers3/cmd";
@@ -228,7 +232,8 @@ void draw_face(const String& face, const String& text,
     } else if (face == "sad" || face == "angry") {
       d.drawArc(cx, cy + 130, 70, 64, 200, 340, TFT_BLACK);
     } else if (face == "smug" || face == "nihil") {
-      // Asymmetric smirk.
+      // Asymmetric smirk. (No drawLine extension: its thickness differs
+      // from drawArc, which made the joint look unnatural.)
       d.drawArc(cx + 22, cy + 52, 58, 52, 15, 125, TFT_BLACK);
     } else if (face == "surprised") {
       d.drawCircle(cx, cy + 88, 27, TFT_BLACK);
@@ -277,6 +282,7 @@ void draw_face(const String& face, const String& text,
 void publish_status(const char* event, bool retained = false) {
   JsonDocument doc;
   doc["event"] = event;
+  doc["version"] = FIRMWARE_VERSION;
   String out;
   serializeJson(doc, out);
   const bool ok = mqtt.publish(kTopicStatus, out.c_str(), retained);
