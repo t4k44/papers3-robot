@@ -63,12 +63,22 @@ WiFiClientSecure tls_client;
 PubSubClient mqtt(tls_client);
 uint32_t last_reconnect_ms = 0;
 
+// Current screen contents, so the battery icon can be refreshed by
+// redrawing the same face/text when no notification has arrived.
+String current_face = "normal";
+String current_text = "papers3-robot";
+String current_style = "neko";
+int displayed_battery_level = -1;
+bool displayed_charging = false;
+
 void draw_battery() {
   auto& d = M5.Display;
   int32_t level = M5.Power.getBatteryLevel();
   if (level < 0) level = 0;
   if (level > 100) level = 100;
   const bool charging = M5.Power.isCharging();
+  displayed_battery_level = level;
+  displayed_charging = charging;
 
   constexpr int icon_w = 52;
   constexpr int icon_h = 24;
@@ -167,6 +177,9 @@ void draw_formal_face(const String& face, int cx, int cy) {
 
 void draw_face(const String& face, const String& text,
                const String& style = "neko") {
+  current_face = face;
+  current_text = text;
+  current_style = style;
   auto& d = M5.Display;
   d.setEpdMode(epd_mode_t::epd_text);
   d.fillScreen(TFT_WHITE);
@@ -283,11 +296,64 @@ void publish_status(const char* event, bool retained = false) {
   JsonDocument doc;
   doc["event"] = event;
   doc["version"] = FIRMWARE_VERSION;
+  doc["battery"] = M5.Power.getBatteryLevel();
+  doc["charging"] = M5.Power.isCharging();
   String out;
   serializeJson(doc, out);
   const bool ok = mqtt.publish(kTopicStatus, out.c_str(), retained);
   Serial.printf("mqtt: publish %s %s -> %s\n", kTopicStatus, out.c_str(),
                 ok ? "sent" : "failed");
+}
+
+// Periodic battery watch, independent of notifications:
+// - redraw the current screen when the level/charging state changes, so
+//   the icon never goes stale on the e-paper;
+// - below 10% (not charging): sleep face + charge request, repeated at
+//   most every 30 minutes;
+// - reaching 100% while charging: charge-complete message, once until
+//   the level drops to 97% or below.
+void check_battery() {
+  static uint32_t last_check_ms = 0;
+  static bool low_announced = false;
+  static uint32_t last_low_alert_ms = 0;
+  static bool full_announced = false;
+  const uint32_t now = millis();
+  if (last_check_ms != 0 && now - last_check_ms < 30000) return;
+  last_check_ms = now;
+
+  int32_t level = M5.Power.getBatteryLevel();
+  if (level < 0) level = 0;
+  if (level > 100) level = 100;
+  const bool charging = M5.Power.isCharging();
+
+  if (level >= 12 || charging) low_announced = false;
+  if (level <= 97) full_announced = false;
+
+  if (level < 10 && !charging &&
+      (!low_announced || now - last_low_alert_ms > 30 * 60 * 1000)) {
+    low_announced = true;
+    last_low_alert_ms = now;
+    draw_face("sleep", "充電して〜");
+    M5.Speaker.tone(660, 150);
+    delay(180);
+    M5.Speaker.tone(440, 250);
+    publish_status("battery_low");
+    return;
+  }
+
+  if (level >= 100 && charging && !full_announced) {
+    full_announced = true;
+    draw_face("love", "充電完了だよ〜");
+    M5.Speaker.tone(880, 120);
+    delay(150);
+    M5.Speaker.tone(1320, 180);
+    publish_status("charge_full");
+    return;
+  }
+
+  if (level != displayed_battery_level || charging != displayed_charging) {
+    draw_face(current_face, current_text, current_style);
+  }
 }
 
 // Dual boot: Matcha Reader lives in the other OTA slot (same partitions.csv).
@@ -399,6 +465,7 @@ void loop() {
     connect_mqtt();
   }
   mqtt.loop();
+  check_battery();
 
   // Short tap: touch event. Long press (3s): boot the other OTA slot
   // (Matcha Reader), so switching needs neither MQTT nor a cable.
