@@ -4,7 +4,7 @@ M5Paper S3で、ねこ（Muse）からのMQTTメッセージを受け取って�
 
 ![こねこ](docs/koneko.jpg)
 
-受信時は二音のブザーを鳴らし、画面右上にバッテリー残量（充電中は雷マーク付き）を表示する。残量・充電状態が変わったら通知が無くても画面を描き直してアイコンを更新する。残量10%未満（非充電時）はsleep顔で「充電して〜」を表示し（繰り返しは30分に1回まで）、充電中に100%へ達したら「充電完了だよ〜」を表示する。画面は充電ケーブルの向きに合わせて180度回転（横向き960×540、`setRotation(3)`）。
+受信時は二音のブザーを鳴らし、画面右上にバッテリー残量（充電中は雷マーク付き）を表示する。残量・充電状態が変わったら通知が無くても画面を描き直してアイコンを更新する。残量10%未満（非充電時）はsleep顔で「充電して〜」を表示し（繰り返しは30分に1回まで）、充電が始まったら「充電中だよ〜」に切り替え、充電中に100%へ達したら「充電完了だよ〜」を表示する。画面は充電ケーブルの向きに合わせて180度回転（横向き960×540、`setRotation(3)`）。
 
 ## 準備
 
@@ -38,7 +38,7 @@ pio device monitor
   - `style`: 省略時はこねこ（丸い顔）。`"claude"`（別名 `"formal"`）は四角い眼鏡・ネクタイのお堅い顔
   - `text`: 顔の下に表示する短い文字列（日本語可、画面幅で折り返し）
   - `{"event":"boot_other"}`（別名 `boot_matcha`）で、もう片方のOTAスロット（Matcha Reader）へ切り替えて再起動する
-- 発行 `papers3/status`: `online`（retained）/ `offline`（LWT, retained）/ `ack`（受信時）/ `touch`（画面タッチ時）/ `battery_low`（残量10%未満）/ `charge_full`（充電完了）/ `boot_other`・`boot_other_failed`（切替時）。各メッセージに `version`（`platformio.ini` の `[project] version`）、`battery`、`charging` を含む
+- 発行 `papers3/status`: `online`（retained）/ `offline`（LWT, retained）/ `ack`（受信時）/ `touch`（画面タッチ時）/ `battery_low`（残量10%未満）/ `charging_started`（低残量表示中に充電開始）/ `charge_full`（充電完了）/ `boot_other`・`boot_other_failed`（切替時）。各メッセージに `version`（`platformio.ini` の `[project] version`）、`battery`、`charging` を含む。電池系3イベントはMQTT未接続時にキューへ積み、再接続後に発生時の残量・充電状態のまま `"delayed": true` 付きで再送する（PubSubClientはQoS0発行のみのため、接続済みでTCPに渡した後の欠落までは防げない）
 
 ## Matcha Readerとのデュアルブート
 

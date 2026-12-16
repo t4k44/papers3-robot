@@ -292,17 +292,63 @@ void draw_face(const String& face, const String& text,
   d.display();
 }
 
-void publish_status(const char* event, bool retained = false) {
+bool publish_status(const char* event, bool retained = false,
+                    int32_t battery = -1, bool charging = false,
+                    bool delayed = false) {
   JsonDocument doc;
   doc["event"] = event;
   doc["version"] = FIRMWARE_VERSION;
-  doc["battery"] = M5.Power.getBatteryLevel();
-  doc["charging"] = M5.Power.isCharging();
+  // A queued event keeps the level/state from when it happened, so a
+  // battery_low resent after charging started does not arrive as e.g.
+  // "79%, charging". Such resends carry "delayed": true.
+  doc["battery"] = battery >= 0 ? battery : M5.Power.getBatteryLevel();
+  doc["charging"] = battery >= 0 ? charging : M5.Power.isCharging();
+  if (delayed) doc["delayed"] = true;
   String out;
   serializeJson(doc, out);
-  const bool ok = mqtt.publish(kTopicStatus, out.c_str(), retained);
+  const bool ok = mqtt.connected() &&
+                  mqtt.publish(kTopicStatus, out.c_str(), retained);
   Serial.printf("mqtt: publish %s %s -> %s\n", kTopicStatus, out.c_str(),
                 ok ? "sent" : "failed");
+  return ok;
+}
+
+// Battery events that must not be lost when MQTT is down at the moment
+// they fire (e.g. a flaky network in the morning): queue them with a
+// snapshot of the level/state and resend on reconnect. PubSubClient
+// publishes QoS0 only, so this covers "not connected", not a publish
+// that TCP accepts and then drops.
+struct PendingStatus {
+  const char* event;
+  int32_t battery;
+  bool charging;
+};
+PendingStatus pending_status[4];
+size_t pending_status_count = 0;
+
+void queue_status(const char* event, int32_t battery, bool charging) {
+  if (publish_status(event, false, battery, charging)) return;
+  if (pending_status_count < sizeof(pending_status) / sizeof(pending_status[0])) {
+    pending_status[pending_status_count++] = {event, battery, charging};
+    Serial.printf("mqtt: queued %s (%u pending)\n", event,
+                  static_cast<unsigned>(pending_status_count));
+  } else {
+    Serial.printf("mqtt: pending queue full, dropped %s\n", event);
+  }
+}
+
+void flush_pending_status() {
+  while (pending_status_count > 0 && mqtt.connected()) {
+    const PendingStatus head = pending_status[0];
+    if (!publish_status(head.event, false, head.battery, head.charging,
+                        /*delayed=*/true)) {
+      return;
+    }
+    for (size_t i = 1; i < pending_status_count; ++i) {
+      pending_status[i - 1] = pending_status[i];
+    }
+    --pending_status_count;
+  }
 }
 
 // Periodic battery watch, independent of notifications:
@@ -315,6 +361,7 @@ void publish_status(const char* event, bool retained = false) {
 void check_battery() {
   static uint32_t last_check_ms = 0;
   static bool low_announced = false;
+  static bool low_alert_showing = false;
   static uint32_t last_low_alert_ms = 0;
   static bool full_announced = false;
   const uint32_t now = millis();
@@ -329,15 +376,25 @@ void check_battery() {
   if (level >= 12 || charging) low_announced = false;
   if (level <= 97) full_announced = false;
 
+  // The low-battery alert replaces the current face/text, so without this
+  // the icon refresh below would keep redrawing 「充電して〜」 forever.
+  if (charging && low_alert_showing && current_text == "充電して〜") {
+    low_alert_showing = false;
+    draw_face("smile", "充電中だよ〜");
+    queue_status("charging_started", level, charging);
+    return;
+  }
+
   if (level < 10 && !charging &&
       (!low_announced || now - last_low_alert_ms > 30 * 60 * 1000)) {
     low_announced = true;
+    low_alert_showing = true;
     last_low_alert_ms = now;
     draw_face("sleep", "充電して〜");
     M5.Speaker.tone(660, 150);
     delay(180);
     M5.Speaker.tone(440, 250);
-    publish_status("battery_low");
+    queue_status("battery_low", level, charging);
     return;
   }
 
@@ -347,7 +404,7 @@ void check_battery() {
     M5.Speaker.tone(880, 120);
     delay(150);
     M5.Speaker.tone(1320, 180);
-    publish_status("charge_full");
+    queue_status("charge_full", level, charging);
     return;
   }
 
@@ -435,6 +492,7 @@ bool connect_mqtt() {
   const bool sub_ok = mqtt.subscribe(kTopicCmd, 1);
   Serial.printf("mqtt: subscribe %s -> %s\n", kTopicCmd, sub_ok ? "sent" : "failed");
   publish_status("online", true);
+  flush_pending_status();
   Serial.println("mqtt: connected");
   return true;
 }
