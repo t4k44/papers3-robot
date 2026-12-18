@@ -89,6 +89,10 @@ void draw_battery() {
   d.setFont(&fonts::efontJA_24);
   d.setTextDatum(textdatum_t::top_right);
   d.drawString(String(level) + "%", x - 8, y);
+  if (charging) {
+    // The bolt alone turned out too subtle to notice on e-paper.
+    d.drawString("充電中", x - 78, y);
+  }
 
   // Battery outline and terminal nub.
   d.drawRect(x, y, icon_w, icon_h, TFT_BLACK);
@@ -104,8 +108,8 @@ void draw_battery() {
     // Small lightning bolt; white over the filled part, black otherwise.
     const int cx = x + icon_w / 2;
     const uint16_t color = level > 45 ? TFT_WHITE : TFT_BLACK;
-    d.fillTriangle(cx + 3, y + 3, cx - 5, y + 13, cx + 1, y + 13, color);
-    d.fillTriangle(cx - 1, y + 11, cx + 5, y + 11, cx - 3, y + 21, color);
+    d.fillTriangle(cx + 5, y + 2, cx - 8, y + 14, cx + 1, y + 14, color);
+    d.fillTriangle(cx - 1, y + 10, cx + 8, y + 10, cx - 5, y + 22, color);
   }
 }
 
@@ -364,8 +368,12 @@ void check_battery() {
   static bool low_alert_showing = false;
   static uint32_t last_low_alert_ms = 0;
   static bool full_announced = false;
+  static uint32_t last_level_redraw_ms = 0;
   const uint32_t now = millis();
-  if (last_check_ms != 0 && now - last_check_ms < 30000) return;
+  // Poll every second so plugging/unplugging USB flips the charging icon
+  // (and the 「充電して〜」 -> 「充電中だよ〜」 switch) right away. Level-only
+  // redraws stay throttled below, since the estimate jitters by +-1%.
+  if (last_check_ms != 0 && now - last_check_ms < 1000) return;
   last_check_ms = now;
 
   int32_t level = M5.Power.getBatteryLevel();
@@ -408,7 +416,10 @@ void check_battery() {
     return;
   }
 
-  if (level != displayed_battery_level || charging != displayed_charging) {
+  if (charging != displayed_charging ||
+      (level != displayed_battery_level &&
+       now - last_level_redraw_ms >= 30000)) {
+    last_level_redraw_ms = now;
     draw_face(current_face, current_text, current_style);
   }
 }
